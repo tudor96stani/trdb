@@ -11,6 +11,10 @@ Past grill-me sessions are archived outside this repo: from the repo root, go on
 
 Do not load them by default. Consult them only when you need the reasoning or rejected options behind a decision, or before a grill-me session on a related topic. Read the `README.md` index there first, then open only the matching sessions, and within a session only the relevant area or its `Outcome` section. The decision log, the implementation notes and the current docs take precedence over a session.
 
+## The `ai` repo
+
+The `ai` repo lives one folder back from this repo's root, in `ai/`. It holds the grill-me archive among other things. Whenever you change files there, run `git pull` in that repo before you start, then commit and push your changes there once you're done. You don't need to ask first. The user doesn't track that repo, so changes left unpushed get stranded on whichever device the session ran on.
+
 ## Documentation
 
 When a task involves writing, editing or reviewing technical documentation under `docs/technical_docs/`, or updating the documentation instructions, read and follow [Documentation instructions](.agents/rules/documentation.md) before starting that work.

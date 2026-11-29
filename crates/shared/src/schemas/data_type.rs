@@ -3,6 +3,29 @@ use std::fmt::Display;
 /// The max allowed length for a string column in bytes
 const MAX_STRING_LENGTH: usize = 3980;
 
+/// Persistence code of [`DataType::Int`]. Stored on disk, so it must never change.
+const INT_CODE: i32 = 1;
+
+/// Persistence code of [`DataType::String`]. Stored on disk, so it must never change.
+const STRING_CODE: i32 = 2;
+
+/// Error when converting a persisted type code and maximum length back into a [`DataType`]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
+pub enum DataTypeCodeError {
+    /// The type code does not identify any data type
+    #[error("unknown data type code {0}")]
+    UnknownCode(i32),
+    /// A string type code was supplied without a maximum length
+    #[error("string data type code supplied without a maximum length")]
+    MissingMaxLength,
+    /// An int type code was supplied together with a maximum length
+    #[error("int data type code supplied with a maximum length of {0}")]
+    UnexpectedMaxLength(i32),
+    /// A string type code was supplied with a maximum length outside the allowed range
+    #[error("string max length {0} is outside the allowed range 1..={MAX_STRING_LENGTH}")]
+    InvalidMaxLength(i32),
+}
+
 /// Error when trying to define a string column with a length greater than the max allowed length
 #[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
 #[error("string max length {0} is outside the allowed range 1..={MAX_STRING_LENGTH}")]
@@ -92,6 +115,34 @@ impl DataType {
             max_length: MaxLength::MAX,
         }
     }
+
+    /// Returns the persistence code of this type, together with its maximum length for strings.
+    ///
+    /// `Int` is `(1, None)` and `String` is `(2, Some(max_length))`.
+    pub fn to_code(&self) -> (i32, Option<i32>) {
+        match self {
+            DataType::Int => (INT_CODE, None),
+            // The max length is at most MAX_STRING_LENGTH (3980), so it always fits in an i32
+            DataType::String { max_length } => (STRING_CODE, Some(max_length.get() as i32)),
+        }
+    }
+
+    /// Rebuilds a type from its persistence code and maximum length, as produced by [`DataType::to_code`].
+    ///
+    /// Returns an error for an unknown code, a string code without a maximum length or with one
+    /// outside 1..=3980, and an int code with a maximum length.
+    pub fn from_code(code: i32, max_length: Option<i32>) -> Result<Self, DataTypeCodeError> {
+        match (code, max_length) {
+            (INT_CODE, None) => Ok(DataType::Int),
+            (INT_CODE, Some(length)) => Err(DataTypeCodeError::UnexpectedMaxLength(length)),
+            (STRING_CODE, None) => Err(DataTypeCodeError::MissingMaxLength),
+            (STRING_CODE, Some(length)) => usize::try_from(length)
+                .ok()
+                .and_then(|length| DataType::string(length).ok())
+                .ok_or(DataTypeCodeError::InvalidMaxLength(length)),
+            (unknown, _) => Err(DataTypeCodeError::UnknownCode(unknown)),
+        }
+    }
 }
 
 impl Display for DataType {
@@ -99,6 +150,67 @@ impl Display for DataType {
         match self {
             DataType::Int => write!(f, "Int"),
             DataType::String { max_length } => write!(f, "String({0})", max_length.get()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int_round_trips_through_code() {
+        assert_eq!(DataType::Int.to_code(), (1, None));
+        assert_eq!(DataType::from_code(1, None), Ok(DataType::Int));
+    }
+
+    #[test]
+    fn string_round_trips_through_code() {
+        for length in [1, 50, MAX_STRING_LENGTH] {
+            let data_type = DataType::string(length).unwrap();
+            let (code, max_length) = data_type.to_code();
+            assert_eq!((code, max_length), (2, Some(length as i32)));
+            assert_eq!(DataType::from_code(code, max_length), Ok(data_type));
+        }
+    }
+
+    #[test]
+    fn unknown_code_is_rejected() {
+        for code in [0, 3, -1] {
+            assert_eq!(
+                DataType::from_code(code, None),
+                Err(DataTypeCodeError::UnknownCode(code))
+            );
+            assert_eq!(
+                DataType::from_code(code, Some(10)),
+                Err(DataTypeCodeError::UnknownCode(code))
+            );
+        }
+    }
+
+    #[test]
+    fn string_code_without_max_length_is_rejected() {
+        assert_eq!(
+            DataType::from_code(2, None),
+            Err(DataTypeCodeError::MissingMaxLength)
+        );
+    }
+
+    #[test]
+    fn int_code_with_max_length_is_rejected() {
+        assert_eq!(
+            DataType::from_code(1, Some(50)),
+            Err(DataTypeCodeError::UnexpectedMaxLength(50))
+        );
+    }
+
+    #[test]
+    fn string_code_with_out_of_range_max_length_is_rejected() {
+        for length in [0, -1, i32::MIN, MAX_STRING_LENGTH as i32 + 1, i32::MAX] {
+            assert_eq!(
+                DataType::from_code(2, Some(length)),
+                Err(DataTypeCodeError::InvalidMaxLength(length))
+            );
         }
     }
 }
