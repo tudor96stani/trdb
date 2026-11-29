@@ -244,6 +244,26 @@
 |---|---|---|
 | 1 | Create `Schema::builder(17)` with `(ID, name, type, position, is_pk, nullable)` columns `(42, "key", Int, 0, true, false)` and `(7, "label", String, 1, false, false)`. Supply `.pk(vec![42, 7])` and call `build()`. | Returns a schema validation error; no schema is returned. The ordering list includes unmarked column ID `7`, while every marked column is included exactly once. |
 
+#### Data Types
+
+##### TC-TYPE-001 — Round-trip data types through their persistence codes
+
+**Requirements:** TYPE-002
+
+**Scenarios:**
+1. `DataType::Int.to_code()` returns `(1, None)`, and `DataType::from_code(1, None)` returns `DataType::Int`.
+2. For `String(1)`, `String(50)` and `String(3980)`: `to_code()` returns `(2, Some(1))`, `(2, Some(50))` and `(2, Some(3980))`, and `from_code` on each of those pairs returns the original type.
+
+##### TC-TYPE-002 — Reject invalid persistence codes
+
+**Requirements:** TYPE-001, TYPE-002
+
+**Scenarios:**
+1. Unknown codes `0`, `3` and `-1`, each with `None` and with `Some(10)` → `DataTypeCodeError::UnknownCode(code)`.
+2. String code without a length, `(2, None)` → `DataTypeCodeError::MissingMaxLength`.
+3. String code with an out-of-range length: `(2, Some(0))`, `(2, Some(-1))` and `(2, Some(3981))` → `DataTypeCodeError::InvalidMaxLength(length)`.
+4. Int code with a length, `(1, Some(50))` → `DataTypeCodeError::UnexpectedMaxLength(50)`. This variation is informed by the implementation; TYPE-002 doesn't cover it.
+
 #### Column Ordering
 
 ##### TC-SCHEMA-ORD-001 — Sort columns by position independently of insertion and ID order

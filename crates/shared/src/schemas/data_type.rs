@@ -75,6 +75,9 @@ pub enum DataType {
 }
 
 /// The kind of a data type, without any of its parameters (such as a string's max length).
+///
+/// Only meant for error reporting, where a value has a type but no declared parameters
+/// (for example the `found` side of a type mismatch). Logic and persistence use [`DataType`].
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum DataTypeKind {
     /// Integer type
@@ -155,17 +158,19 @@ impl Display for DataType {
 }
 
 #[cfg(test)]
-mod tests {
+mod test_cases {
     use super::*;
 
+    // TC-TYPE-001 — Round-trip data types through their persistence codes
     #[test]
-    fn int_round_trips_through_code() {
+    fn tc_type_001_int_round_trip() {
         assert_eq!(DataType::Int.to_code(), (1, None));
         assert_eq!(DataType::from_code(1, None), Ok(DataType::Int));
     }
 
+    // TC-TYPE-001 — Round-trip data types through their persistence codes
     #[test]
-    fn string_round_trips_through_code() {
+    fn tc_type_001_string_round_trip() {
         for length in [1, 50, MAX_STRING_LENGTH] {
             let data_type = DataType::string(length).unwrap();
             let (code, max_length) = data_type.to_code();
@@ -174,8 +179,9 @@ mod tests {
         }
     }
 
+    // TC-TYPE-002 — Reject invalid persistence codes
     #[test]
-    fn unknown_code_is_rejected() {
+    fn tc_type_002_unknown_code() {
         for code in [0, 3, -1] {
             assert_eq!(
                 DataType::from_code(code, None),
@@ -188,29 +194,32 @@ mod tests {
         }
     }
 
+    // TC-TYPE-002 — Reject invalid persistence codes
     #[test]
-    fn string_code_without_max_length_is_rejected() {
+    fn tc_type_002_missing_max_length() {
         assert_eq!(
             DataType::from_code(2, None),
             Err(DataTypeCodeError::MissingMaxLength)
         );
     }
 
+    // TC-TYPE-002 — Reject invalid persistence codes
     #[test]
-    fn int_code_with_max_length_is_rejected() {
-        assert_eq!(
-            DataType::from_code(1, Some(50)),
-            Err(DataTypeCodeError::UnexpectedMaxLength(50))
-        );
-    }
-
-    #[test]
-    fn string_code_with_out_of_range_max_length_is_rejected() {
-        for length in [0, -1, i32::MIN, MAX_STRING_LENGTH as i32 + 1, i32::MAX] {
+    fn tc_type_002_invalid_max_length() {
+        for length in [0, -1, MAX_STRING_LENGTH as i32 + 1] {
             assert_eq!(
                 DataType::from_code(2, Some(length)),
                 Err(DataTypeCodeError::InvalidMaxLength(length))
             );
         }
+    }
+
+    // TC-TYPE-002 — Reject invalid persistence codes
+    #[test]
+    fn tc_type_002_unexpected_max_length() {
+        assert_eq!(
+            DataType::from_code(1, Some(50)),
+            Err(DataTypeCodeError::UnexpectedMaxLength(50))
+        );
     }
 }

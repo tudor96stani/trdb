@@ -54,7 +54,11 @@ One row per index, including the clustered index of a clustered table. A cluster
 One row per column of every user table. Here a schema means the structure of a table, not a namespace like in SQL Server.
 - table_id - the ID of the table
 - column id - local to the table
-- TBD column definitions
+- name - the column name
+- type code - the data type's persistence code: 1 for int, 2 for string (see [data types](../shared/schemas/schemas.md#data-types))
+- max length - nullable, set only for strings (1 to 3980 bytes)
+- nullable - whether the column accepts NULL
+- primary key info - TBD
 
 ### sys.constraints
 One row per constraint. Constraint IDs and names are local to their table.

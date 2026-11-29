@@ -21,8 +21,8 @@ use shared::schemas::row::{Row, RowCellValue};
 use shared::schemas::schema::Schema;
 
 let schema = Schema::builder(1)
-    .column(ColumnId::new(0), "id", DataType::Int, 0, true)
-    .column(ColumnId::new(1), "name", DataType::String, 1, false)
+    .column(ColumnId::new(0), "id", DataType::Int, 0, true, false)
+    .column(ColumnId::new(1), "name", DataType::string(50).expect("valid length"), 1, false, true)
     .pk([ColumnId::new(0)])
     .build()
     .expect("valid schema");
@@ -48,6 +48,8 @@ Once we have the entry, `cell()` handles the value:
 3. We insert the cell under that ID, replacing any value already supplied for it.
 
 Failed assertions panic.
+
+The builder only checks the type kind. It doesn't check the column's `nullable` flag or a string's max length; encoding the row checks both and returns an error instead (see [binary row representation](../../engine/binary_row_representation.md)).
 
 `build()` consumes the map and returns a row containing the supplied cells. To store NULL, we add a cell with `RowCellValue::NULL` explicitly.
 

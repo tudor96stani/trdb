@@ -59,7 +59,7 @@ For example, end offsets `[4, 17]` mean the first string uses blob bytes `0..4` 
 
 ### Schema checks
 
-We match cells by the complete `SchemaEntryId`, including owner and column ID. Every schema column needs an explicit cell, including NULL values, and every supplied cell must belong to the schema. Non-NULL values must match the column's type. NULL is accepted for either type, including primary-key columns. Unknown identities, missing cells and type mismatches return a `RowSerializationError`.
+We match cells by the complete `SchemaEntryId`, including owner and column ID. Every schema column needs an explicit cell, including NULL values, and every supplied cell must belong to the schema. Non-NULL values must match the column's type. NULL is accepted for either type, but only in columns marked `nullable`. A non-NULL string can't be longer than its column's max length, counted in UTF-8 bytes; a string of exactly the max length is fine. Unknown identities, missing cells, type mismatches, NULL in a non-nullable column (`NullInNonNullableColumn`) and strings that are too long (`StringMaxLengthExceeded`) return a `RowSerializationError`.
 
 Cells can arrive in any order: the encoder uses schema position order within each type group and for the bitmap. Serialization leaves the supplied row and schema unchanged.
 
@@ -77,7 +77,7 @@ Large objects (LOBs) are values stored separately from the row's inline bytes. L
 2. We read the NULL bitmap and reject any set bit beyond the schema's column count.
 3. We read the integer section as little-endian `i32` values.
 4. We read the string end offsets and use them to slice the string-data section. Offsets must be nondecreasing and within that section, and each individual string range must be valid UTF-8. The final offset must consume the entire section; with no string columns, no string-data bytes may remain.
-5. We walk integer and string columns in schema position order within each group, using the bitmap to choose NULL or the decoded value. A NULL integer must have zero stored bytes, and a NULL string must have an empty byte range; otherwise we return `InvalidNullColumn`.
+5. We walk integer and string columns in schema position order within each group, using the bitmap to choose NULL or the decoded value. A NULL integer must have zero stored bytes, and a NULL string must have an empty byte range; otherwise we return `InvalidNullColumn`. A non-NULL string longer than its column's max length returns `StringMaxLengthExceeded`, so a row written under a larger max length can't be read back through a schema with a smaller one.
 6. We build a row with one explicit cell per column, using the supplied schema's owner and column IDs. String cells own copies of the decoded text.
 
 Malformed input returns a `RowDeserializationError` without a decoded row. Decoding leaves the supplied bytes and schema unchanged. Integer zero and empty strings remain distinct from NULL because the bitmap records nullness separately.
