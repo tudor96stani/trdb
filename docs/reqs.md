@@ -25,6 +25,13 @@
 | SCHEMA-BLD-007 | `build()` shall return an error if the primary-key ordering list supplied through `.pk(...)` omits the ID of any supplied column whose `is_pk` flag is true. |
 | SCHEMA-BLD-008 | `build()` shall return an error if the primary-key ordering list supplied through `.pk(...)` includes the ID of any supplied column whose `is_pk` flag is false. |
 
+#### Data Types
+
+| ID | Requirement |
+|---|---|
+| TYPE-001 | String columns shall have a maximum length:<br>1. The maximum length shall be between 1 and 3980, inclusive, counted in UTF-8 bytes.<br>2. A maximum length outside that range shall be rejected with an error.<br>3. Row serialization shall return an error for a string longer than its column's maximum length. A string of exactly the maximum length shall not be rejected by this check. |
+| TYPE-002 | Data types shall have stable persistence codes:<br>1. Int shall be 1 and String shall be 2. These values shall never change.<br>2. Converting a type to its code and back shall reproduce the type, with the maximum length supplied alongside the code for strings.<br>3. Converting an unknown code, or the string code without a maximum length valid under TYPE-001, shall return an error without panicking. |
+
 ### Binary Row Representation
 
 | ID | Requirement |

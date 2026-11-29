@@ -4,7 +4,7 @@
 use shared::binary_helpers::bin_error::BinaryError;
 use shared::binary_helpers::bitmap::Bitmap;
 use shared::binary_helpers::conversions::{ConversionError, UsizeConversion};
-use shared::schemas::data_type::DataType;
+use shared::schemas::data_type::{DataType, DataTypeKind};
 use shared::schemas::identifiers::ColumnId;
 use shared::schemas::row::{FIXED_LEN_SIZE, Row, RowCellValue};
 use shared::schemas::schema::{Schema, SchemaEntryId};
@@ -76,8 +76,8 @@ pub enum RowSerializationError {
         schema_entry_id: SchemaEntryId,
         /// Expected type
         expected: DataType,
-        /// Found type
-        found: DataType,
+        /// Found type; only the kind is known, since a value carries no declared parameters
+        found: DataTypeKind,
     },
     /// The target binary buffer is not large enough for the requested write.
     #[error("Buffer too small: needed {needed} bytes, got {actual} bytes")]
@@ -221,7 +221,7 @@ pub fn to_binary(row: &Row, schema: &Schema) -> Result<Vec<u8>, RowSerialization
                 return Err(RowSerializationError::MismatchedTypes {
                     schema_entry_id: entry.id(),
                     expected: DataType::Int,
-                    found: DataType::String,
+                    found: DataTypeKind::String,
                 });
             }
         };
@@ -274,8 +274,8 @@ pub fn to_binary(row: &Row, schema: &Schema) -> Result<Vec<u8>, RowSerialization
             RowCellValue::Int(_) => {
                 return Err(RowSerializationError::MismatchedTypes {
                     schema_entry_id: entry.id(),
-                    expected: DataType::String,
-                    found: DataType::Int,
+                    expected: *entry.data_type(),
+                    found: DataTypeKind::Int,
                 });
             }
         };
@@ -467,7 +467,7 @@ fn compute_row_size_in_bytes(row: &Row, schema: &Schema) -> Result<usize, RowSer
         let cell_size = match schema_entry.data_type() {
             // for integers, we only need to add 4 bytes each.
             DataType::Int => FIXED_LEN_SIZE,
-            DataType::String => match cell.value() {
+            DataType::String { .. } => match cell.value() {
                 // we have to drill into the actual value to find its length
                 RowCellValue::String(s) => {
                     // Bound the length before adding the offset bytes.
@@ -485,8 +485,8 @@ fn compute_row_size_in_bytes(row: &Row, schema: &Schema) -> Result<usize, RowSer
                 RowCellValue::Int(_) => {
                     return Err(RowSerializationError::MismatchedTypes {
                         schema_entry_id: schema_entry.id(),
-                        expected: DataType::String,
-                        found: DataType::Int,
+                        expected: *schema_entry.data_type(),
+                        found: DataTypeKind::Int,
                     });
                 }
             },
@@ -524,14 +524,14 @@ fn validate_before_serialization(
                 return Err(RowSerializationError::MismatchedTypes {
                     schema_entry_id,
                     expected: DataType::Int,
-                    found: DataType::String,
+                    found: DataTypeKind::String,
                 });
             }
-            (DataType::String, RowCellValue::Int(_)) => {
+            (DataType::String { .. }, RowCellValue::Int(_)) => {
                 return Err(RowSerializationError::MismatchedTypes {
                     schema_entry_id,
-                    expected: DataType::String,
-                    found: DataType::Int,
+                    expected: *entry.data_type(),
+                    found: DataTypeKind::Int,
                 });
             }
             // NULL is valid only for nullable columns
@@ -701,10 +701,10 @@ mod test_cases {
         for (expected_type, supplied_type, value) in [
             (
                 DataType::Int,
-                DataType::String,
+                DataType::max_string(),
                 RowCellValue::from("wrong type"),
             ),
-            (DataType::String, DataType::Int, RowCellValue::from(7)),
+            (DataType::max_string(), DataType::Int, RowCellValue::from(7)),
         ] {
             // Equal identities in different schemas let us supply a value of the wrong type.
             let target = Schema::builder(17)
@@ -729,7 +729,7 @@ mod test_cases {
                 } => {
                     assert_eq!(*schema_entry_id, target_entry.id());
                     assert_eq!(expected, target_entry.data_type());
-                    assert_eq!(found, source_entry.data_type());
+                    assert_eq!(*found, source_entry.data_type().kind());
                 }
                 other => panic!("expected type mismatch, got {other:?}"),
             }
@@ -739,7 +739,7 @@ mod test_cases {
                     "schema entry {:?} has mismatched data type: expected {}, got {}",
                     target_entry.id(),
                     target_entry.data_type(),
-                    source_entry.data_type(),
+                    source_entry.data_type().kind(),
                 )
             );
         }
@@ -750,8 +750,22 @@ mod test_cases {
     fn tc_row_ser_004_maximum_size() {
         let schema = Schema::builder(1)
             .column(ColumnId::new(7), "number", DataType::Int, 0, false, true)
-            .column(ColumnId::new(99), "text", DataType::String, 1, false, false)
-            .column(ColumnId::new(42), "empty", DataType::String, 2, false, true)
+            .column(
+                ColumnId::new(99),
+                "text",
+                DataType::max_string(),
+                1,
+                false,
+                false,
+            )
+            .column(
+                ColumnId::new(42),
+                "empty",
+                DataType::max_string(),
+                2,
+                false,
+                true,
+            )
             .build()
             .unwrap();
         let text = "é".repeat(1987);
@@ -787,7 +801,7 @@ mod test_cases {
                 if position % 2 == 0 {
                     DataType::Int
                 } else {
-                    DataType::String
+                    DataType::max_string()
                 },
                 usize::from(position),
                 position < 2,
@@ -986,7 +1000,7 @@ mod test_cases {
             .column(
                 ColumnId::new(10),
                 "first",
-                DataType::String,
+                DataType::max_string(),
                 0,
                 false,
                 false,
@@ -994,7 +1008,7 @@ mod test_cases {
             .column(
                 ColumnId::new(11),
                 "second",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 false,
                 false,
@@ -1053,7 +1067,14 @@ mod test_cases {
         ));
 
         let one_string = Schema::builder(9)
-            .column(ColumnId::new(6), "label", DataType::String, 0, false, false)
+            .column(
+                ColumnId::new(6),
+                "label",
+                DataType::max_string(),
+                0,
+                false,
+                false,
+            )
             .build()
             .unwrap();
         let bytes = hex("11 00 00 00 01 00 00 00 00 00 00 00 00 00 01 00 FF");
@@ -1084,7 +1105,14 @@ mod test_helpers {
     pub(super) fn schema_with_int_value_and_string_label() -> Schema {
         Schema::builder(9)
             .column(ColumnId::new(5), "value", DataType::Int, 0, false, true)
-            .column(ColumnId::new(6), "label", DataType::String, 1, false, true)
+            .column(
+                ColumnId::new(6),
+                "label",
+                DataType::max_string(),
+                1,
+                false,
+                true,
+            )
             .build()
             .unwrap()
     }
@@ -1100,9 +1128,23 @@ mod test_helpers {
     pub(super) fn create_schema() -> Schema {
         Schema::builder(1)
             .column(ColumnId::new(0), "id", DataType::Int, 0, true, false)
-            .column(ColumnId::new(1), "name", DataType::String, 1, false, true)
+            .column(
+                ColumnId::new(1),
+                "name",
+                DataType::max_string(),
+                1,
+                false,
+                true,
+            )
             .column(ColumnId::new(2), "age", DataType::Int, 2, false, false)
-            .column(ColumnId::new(3), "email", DataType::String, 3, false, true)
+            .column(
+                ColumnId::new(3),
+                "email",
+                DataType::max_string(),
+                3,
+                false,
+                true,
+            )
             .pk([ColumnId::new(0)])
             .build()
             .unwrap()
