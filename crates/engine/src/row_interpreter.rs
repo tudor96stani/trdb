@@ -90,6 +90,18 @@ pub enum RowSerializationError {
     /// An error occurred while performing binary operations on the row
     #[error("Error while performing binary operations: {0}")]
     Binary(#[from] BinaryError),
+    /// A non-NULL string is longer than its column's maximum length.
+    #[error(
+        "string for schema entry {schema_entry_id:?} is {actual_len} bytes, exceeding the column's maximum length of {max_len} bytes"
+    )]
+    StringMaxLengthExceeded {
+        /// Identity of the column whose value is too long.
+        schema_entry_id: SchemaEntryId,
+        /// The max length defined for this column's data type, in UTF-8 bytes
+        max_len: usize,
+        /// The actual length of the string, in UTF-8 bytes
+        actual_len: usize,
+    },
 }
 
 /// Errors that can occur during the serialization of a row from binary.
@@ -175,6 +187,18 @@ pub enum RowDeserializationError {
         /// Actual error source
         #[source]
         source: Utf8Error,
+    },
+    /// A stored non-NULL string is longer than its column's maximum length.
+    #[error(
+        "string in column {column_id} is {actual_len} bytes, exceeding the column's maximum length of {max_len} bytes"
+    )]
+    StringMaxLengthExceeded {
+        /// Id of the column that could not be deserialized
+        column_id: ColumnId,
+        /// The max length defined for this column's data type, in UTF-8 bytes
+        max_len: usize,
+        /// The actual length of the string, in UTF-8 bytes
+        actual_len: usize,
     },
 }
 
@@ -279,6 +303,8 @@ pub fn to_binary(row: &Row, schema: &Schema) -> Result<Vec<u8>, RowSerialization
                 });
             }
         };
+        // String lengths were already checked against the column's maximum length in validate_before_serialization
+
         // First let's write the entry in the array
         let offset_starting_index = offsets_array_base_index + index * OFFSET_SIZE;
         // Since this string will be placed right after the previous one, we take the previous end offset we had and add this one's size (first run collector will be 0)
@@ -407,13 +433,17 @@ pub fn from_binary(bytes: &[u8], schema: &Schema) -> Result<Row, RowDeserializat
         builder = builder.cell(entry, value);
     }
 
+    // Keep each string column's maximum length alongside it, so the length check below needs no second match on the type
     let mut string_columns: Vec<_> = schema
         .columns()
-        .iter()
-        .filter(|(_, s)| !s.is_fixed_size())
+        .values()
+        .filter_map(|entry| match entry.data_type() {
+            DataType::String { max_length } => Some((entry, max_length.get())),
+            DataType::Int => None,
+        })
         .collect();
-    string_columns.sort_by_key(|(_, e)| e.position());
-    for (i, (_, entry)) in string_columns.iter().enumerate() {
+    string_columns.sort_by_key(|(e, _)| e.position());
+    for (i, (entry, max_len)) in string_columns.iter().enumerate() {
         let value = if bitmap.check(entry.position()) {
             // we were expecting a null string
             if !strings[i].is_empty() {
@@ -423,6 +453,14 @@ pub fn from_binary(bytes: &[u8], schema: &Schema) -> Result<Row, RowDeserializat
             }
             RowCellValue::NULL
         } else {
+            // Lengths count UTF-8 bytes; a string of exactly the maximum length is accepted
+            if strings[i].len() > *max_len {
+                return Err(RowDeserializationError::StringMaxLengthExceeded {
+                    column_id: entry.id().column_id(),
+                    max_len: *max_len,
+                    actual_len: strings[i].len(),
+                });
+            }
             RowCellValue::String(strings[i].to_string())
         };
         builder = builder.cell(entry, value);
@@ -525,6 +563,16 @@ fn validate_before_serialization(
                     schema_entry_id,
                     expected: DataType::Int,
                     found: DataTypeKind::String,
+                });
+            }
+            // Lengths count UTF-8 bytes; a string of exactly the maximum length is accepted
+            (DataType::String { max_length }, RowCellValue::String(value))
+                if value.len() > max_length.get() =>
+            {
+                return Err(RowSerializationError::StringMaxLengthExceeded {
+                    schema_entry_id,
+                    max_len: max_length.get(),
+                    actual_len: value.len(),
                 });
             }
             (DataType::String { .. }, RowCellValue::Int(_)) => {
@@ -825,6 +873,73 @@ mod test_cases {
         assert!(from_binary(&bytes, &schema).is_ok());
     }
 
+    // TC-ROW-SER-006 — Enforce string column maximum length
+    #[test]
+    fn tc_row_ser_006_string_max_length() {
+        let schema = Schema::builder(3)
+            .column(
+                ColumnId::new(10),
+                "code",
+                DataType::string(4).unwrap(),
+                0,
+                false,
+                true,
+            )
+            .column(
+                ColumnId::new(11),
+                "tag",
+                DataType::string(2).unwrap(),
+                1,
+                false,
+                true,
+            )
+            .build()
+            .unwrap();
+        let row = |code: RowCellValue, tag: RowCellValue| {
+            Row::builder(&schema)
+                .value_named("code", code)
+                .value_named("tag", tag)
+                .build()
+        };
+
+        let bytes = to_binary(&row("abcd".into(), "xy".into()), &schema).unwrap();
+        assert_eq!(
+            bytes,
+            hex("18 00 00 00 02 00 00 00 00 00 00 00 00 00 04 00 06 00 61 62 63 64 78 79")
+        );
+
+        let tag_id = entry_named(&schema, "tag").id();
+        let error = to_binary(&row("abcd".into(), "xyz".into()), &schema).unwrap_err();
+        assert!(matches!(
+            error,
+            RowSerializationError::StringMaxLengthExceeded {
+                schema_entry_id,
+                max_len: 2,
+                actual_len: 3,
+            } if schema_entry_id == tag_id
+        ));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "string for schema entry {tag_id:?} is 3 bytes, exceeding the column's maximum length of 2 bytes"
+            )
+        );
+
+        // Lengths count UTF-8 bytes, not characters
+        assert!(to_binary(&row("éé".into(), "".into()), &schema).is_ok());
+        let code_id = entry_named(&schema, "code").id();
+        assert!(matches!(
+            to_binary(&row("ééa".into(), "".into()), &schema),
+            Err(RowSerializationError::StringMaxLengthExceeded {
+                schema_entry_id,
+                max_len: 4,
+                actual_len: 5,
+            }) if schema_entry_id == code_id
+        ));
+
+        assert!(to_binary(&row(RowCellValue::NULL, "".into()), &schema).is_ok());
+    }
+
     // TC-ROW-DES-001 — Deserialize valid rows, including NULL/empty distinction and UTF-8 lengths
     #[test]
     fn tc_row_des_001_valid_rows() {
@@ -1093,6 +1208,93 @@ mod test_cases {
         assert!(matches!(
             from_binary(&bytes, &one_int),
             Err(RowDeserializationError::TrailingStringData)
+        ));
+    }
+
+    // TC-ROW-DES-006 — Reject stored strings longer than their column's maximum length
+    #[test]
+    fn tc_row_des_006_string_max_length() {
+        let schema_with_max = |max_length: usize| {
+            Schema::builder(9)
+                .column(
+                    ColumnId::new(10),
+                    "code",
+                    DataType::string(max_length).unwrap(),
+                    0,
+                    false,
+                    true,
+                )
+                .build()
+                .unwrap()
+        };
+        let schema = schema_with_max(4);
+        let code_id = entry_named(&schema, "code").id();
+
+        let row = from_binary(
+            &hex("14 00 00 00 01 00 00 00 00 00 00 00 00 00 04 00 61 62 63 64"),
+            &schema,
+        )
+        .unwrap();
+        assert!(matches!(
+            row.get(&code_id).unwrap().value(),
+            RowCellValue::String(value) if value == "abcd"
+        ));
+
+        let error = from_binary(
+            &hex("15 00 00 00 01 00 00 00 00 00 00 00 00 00 05 00 61 62 63 64 65"),
+            &schema,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            RowDeserializationError::StringMaxLengthExceeded {
+                column_id,
+                max_len: 4,
+                actual_len: 5,
+            } if column_id == ColumnId::new(10)
+        ));
+        assert_eq!(
+            error.to_string(),
+            "string in column 10 is 5 bytes, exceeding the column's maximum length of 4 bytes"
+        );
+
+        // Valid UTF-8 "ééa": 3 characters but 5 bytes
+        assert!(matches!(
+            from_binary(
+                &hex("15 00 00 00 01 00 00 00 00 00 00 00 00 00 05 00 C3 A9 C3 A9 61"),
+                &schema
+            ),
+            Err(RowDeserializationError::StringMaxLengthExceeded {
+                column_id,
+                max_len: 4,
+                actual_len: 5,
+            }) if column_id == ColumnId::new(10)
+        ));
+
+        // Written under a wider declaration of the same column, read under the narrower one
+        let wider = schema_with_max(10);
+        let bytes = to_binary(
+            &Row::builder(&wider).value_named("code", "abcdefgh").build(),
+            &wider,
+        )
+        .unwrap();
+        assert!(matches!(
+            from_binary(&bytes, &schema),
+            Err(RowDeserializationError::StringMaxLengthExceeded {
+                column_id,
+                max_len: 4,
+                actual_len: 8,
+            }) if column_id == ColumnId::new(10)
+        ));
+
+        let row = from_binary(
+            &hex("10 00 00 00 01 00 01 00 00 00 00 00 00 00 00 00"),
+            &schema,
+        )
+        .unwrap();
+        assert!(matches!(
+            row.get(&code_id).unwrap().value(),
+            RowCellValue::NULL
         ));
     }
 }
