@@ -75,6 +75,46 @@ impl FileManager for DiskFileManager {
 
         Ok(())
     }
+
+    fn create_file(&self, db_id: DatabaseId, file_id: FileId) -> Result<(), FileManagerError> {
+        // Check if the file is already present in our map
+        {
+            let files = self.files.read().unwrap();
+            if files.contains_key(&(db_id, file_id)) {
+                return Err(FileManagerError::FileAlreadyExists { db_id, file_id });
+            }
+        }
+
+        // Since we don't have it yet, we need to first lock the map to insert a new entry for this file
+        let mut files = self.files.write().unwrap();
+
+        // Double check in case someone got there first
+        if files.get(&(db_id, file_id)).is_some() {
+            return Ok(());
+        }
+
+        // Find the path to the file
+        let path = self
+            .file_catalog
+            .get_file_name(db_id, file_id)
+            .ok_or(FileManagerError::FilePathNotFound { db_id, file_id })?;
+
+        // Create parent directory if needed
+        Self::ensure_parent_dir(&path);
+
+        // Create the file and open a handle
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+
+        let file = Arc::new(file);
+
+        files.insert((db_id, file_id), Arc::clone(&file));
+
+        Ok(())
+    }
 }
 
 impl DiskFileManager {
@@ -107,14 +147,10 @@ impl DiskFileManager {
             .get_file_name(db_id, file_id)
             .ok_or(FileManagerError::FilePathNotFound { db_id, file_id })?;
 
-        // Create parent directory if needed
-        Self::ensure_parent_dir(&path);
-
         // Open the file
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
             .truncate(false)
             .open(path)?;
 
@@ -190,6 +226,9 @@ mod tests {
         catalog.add_file(DatabaseId::new(1), 1, file_path.clone());
 
         let manager = DiskFileManager::new(Arc::new(catalog));
+        manager
+            .create_file(DatabaseId::new(1), 1)
+            .expect("create_file failed");
 
         // Prepare page-sized buffer with a pattern
         let write_buf = vec![0xABu8; PAGE_SIZE];
@@ -217,6 +256,9 @@ mod tests {
         catalog.add_file(DatabaseId::new(1), 2, file_path.clone());
 
         let manager = DiskFileManager::new(Arc::new(catalog));
+        manager
+            .create_file(DatabaseId::new(1), 2)
+            .expect("create_file failed");
 
         // Attempt to read page 1 (not yet written) - should return DidNotReadAllBytes
         let mut read_buf = vec![0u8; PAGE_SIZE];
@@ -242,6 +284,9 @@ mod tests {
         catalog.add_file(DatabaseId::new(1), 10, file_path.clone());
 
         let manager = DiskFileManager::new(Arc::new(catalog));
+        manager
+            .create_file(DatabaseId::new(1), 10)
+            .expect("create_file failed");
 
         // Provide a buffer smaller than PAGE_SIZE - this should eventually trigger WroteZeroBytes
         let short_buf = vec![0xCDu8; PAGE_SIZE - 16];
@@ -282,6 +327,10 @@ mod tests {
         catalog.add_file(DatabaseId::new(1), 42, file_path.clone());
 
         let manager = DiskFileManager::new(Arc::new(catalog));
+        // create_file is responsible for creating the missing parent directories
+        manager
+            .create_file(DatabaseId::new(1), 42)
+            .expect("create_file failed");
 
         let write_buf = vec![0xEEu8; PAGE_SIZE];
         manager
