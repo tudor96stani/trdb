@@ -17,13 +17,46 @@ Callers supply column IDs explicitly. They can assign them starting from 0 in de
 Each `SchemaEntry` stores:
 
 - Its `SchemaEntryId` and name.
-- Its `DataType`, either `Int` or `String` for now.
+- Its `DataType`, either `Int` or `String` for now (see [Data types](#data-types)).
 - Its `position: usize` within the schema.
 - Its `is_pk` flag.
+- Its `nullable` flag.
 
-The position gives the column's logical order, rather than a byte offset in a stored row. `is_pk` marks membership in the primary key, the columns used to identify a row. Here we store that description as metadata.
+The position gives the column's logical order, rather than a byte offset in a stored row. `is_pk` marks membership in the primary key, the columns used to identify a row. `nullable` says whether the column accepts NULL. The schema only stores it; row encoding is what rejects a NULL in a non-nullable column. Here we store that description as metadata.
 
 A fixed-size type occupies the same number of bytes for every value. `is_fixed_size()` is true for `Int` and false for `String`, whose byte length depends on its contents.
+
+## Data types
+
+`DataType` has two variants:
+
+- `Int`, a signed 32-bit integer.
+- `String { max_length }`, a UTF-8 string with a maximum length counted in bytes, not characters.
+
+The maximum length is a `MaxLength`, which only accepts values from 1 to 3980. We build string types with `DataType::string(n)`, which returns a `MaxLengthError` outside that range, or with `DataType::max_string()` for the largest one. The upper bound comes from the row size limit: a row holding a single string column has `3996 - 6 - 8 - 2 = 3980` bytes left for the string, after the header, the NULL bitmap and one end offset. The type only describes the limit; row encoding and decoding enforce it on the actual values (see [binary row representation](../../engine/binary_row_representation.md)).
+
+`DataTypeKind` is the type without its parameters (`Int` or `String`). We only use it in errors, where a supplied value has a type but no declared max length, for example the `found` side of a type mismatch.
+
+### Persistence codes
+
+The sys tables store a column's type as a small integer code, with the max length in a separate column:
+
+```text
+type      code   max length
+Int       1      none
+String    2      1..=3980
+```
+
+The codes are explicit constants, not derived from the enum order, so adding or reordering variants can't change what is already on disk. They never change.
+
+`to_code()` returns `(code, max_length)`: `(1, None)` for `Int` and `(2, Some(n))` for `String(n)`. `from_code(code, max_length)` goes the other way and returns a `DataTypeCodeError` instead of panicking:
+
+- `UnknownCode` for any code other than 1 or 2.
+- `MissingMaxLength` for code 2 without a length.
+- `InvalidMaxLength` for code 2 with a length outside 1..=3980, negatives included.
+- `UnexpectedMaxLength` for code 1 with a length.
+
+Both values are `i32`, because the sys table columns holding them are integer columns, so the sys table code can pass the stored values in directly. We keep the max length out of the code so the code stays a plain type identifier. That way a type with more than one parameter still fits, and we can find all string columns with a single code value.
 
 ## Building a schema
 
@@ -35,15 +68,15 @@ use shared::schemas::identifiers::ColumnId;
 use shared::schemas::schema::Schema;
 
 let schema = Schema::builder(42)
-    .column(ColumnId::new(7), "name", DataType::String, 1, false)
-    .column(ColumnId::new(100), "id", DataType::Int, 0, true)
+    .column(ColumnId::new(7), "name", DataType::string(50).expect("valid length"), 1, false, true)
+    .column(ColumnId::new(100), "id", DataType::Int, 0, true, false)
     .pk([ColumnId::new(100)])
     .build()
     .expect("valid schema");
 ```
 
 1. We supply the owner ID to `builder()`.
-2. Each `column()` call takes the column ID, name, type, position and primary-key flag. The builder collects entries for validation; these calls produce identities `(42, 7)` and `(42, 100)` at positions 1 and 0.
+2. Each `column()` call takes the column ID, name, type, position, primary-key flag and nullable flag. The builder collects entries for validation; these calls produce identities `(42, 7)` and `(42, 100)` at positions 1 and 0. `name` is a nullable string of at most 50 bytes, and `id` is a non-nullable integer.
 3. We supply primary-key column IDs through `.pk(...)` in the order we want to keep. The example has one key, column 100.
 4. `build()` validates the columns and primary-key list, then returns `Result<Schema, SchemaError>`. On success, it puts the columns in the map and preserves their metadata and the supplied key order.
 

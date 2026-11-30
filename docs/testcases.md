@@ -49,6 +49,17 @@
 **Scenarios:**
 1. Schema owner `1` with 64 columns: for `position` 0 through 63, column id = `position`, name = `"column_{position}"`, type `Int` when `position` is even and `String` when odd, `is_pk = true` for positions `0` and `1` only, `nullable = true` for every column (including the primary-key columns), `.pk([0, 1])`. Build a row with every column set to `RowCellValue::NULL` → `to_binary` succeeds, returning exactly 206 bytes (`6 + 4*32 + 8 + 2*32 + 0`): header bytes `0..6` are `CE 00 20 00 20 00` (size `206`, 32 integer columns, 32 string columns); integer bytes `6..134` are all `0x00`; bitmap bytes `134..142` are all `0xFF` (all 64 bits set); string-offset bytes `142..206` (the 32 string end offsets) are all `0x00`.
 
+##### TC-ROW-SER-006 — Enforce string column maximum length
+
+**Requirements:** TYPE-001, ROW-BIN-002
+
+**Scenarios:**
+1. Using schema owner `3` with columns `(10, "code", String(4), 0, false, true)`, `(11, "tag", String(2), 1, false, true)` (no primary key), the row `{ code = "abcd", tag = "xy" }` (both exactly at their maximum length) → `to_binary` returns exactly 24 bytes:
+   `18 00 00 00 02 00 00 00 00 00 00 00 00 00 04 00 06 00 61 62 63 64 78 79`.
+2. The same schema with row `{ code = "abcd", tag = "xyz" }` → returns `RowSerializationError::StringMaxLengthExceeded { schema_entry_id, max_len: 2, actual_len: 3 }`, where `schema_entry_id` is that of `tag` (owner `3`, column `11`), not the first string column. The message is `"string for schema entry {id:?} is 3 bytes, exceeding the column's maximum length of 2 bytes"`.
+3. The same schema with row `{ code = "éé", tag = "" }` (4 UTF-8 bytes, 2 characters) → succeeds. With `{ code = "ééa", tag = "" }` (5 bytes, 3 characters) → returns `StringMaxLengthExceeded { max_len: 4, actual_len: 5 }` for `code`, showing lengths count bytes rather than characters.
+4. The same schema with row `{ code = NULL, tag = "" }` → succeeds; NULL and empty strings are unaffected by the maximum length.
+
 #### Deserialization
 
 ##### TC-ROW-DES-001 — Deserialize valid rows, including NULL/empty distinction and UTF-8 lengths
@@ -92,6 +103,17 @@
 2. Changing the bitmap bytes (offset 10..18) to `04 00 00 00 00 00 00 00` (bit 2 set, beyond the schema's 2 columns) → returns `RowDeserializationError::InvalidNullBitmap`.
 3. Changing the bitmap bytes to `01 00 00 00 00 00 00 00` (bit 0 set, marking `value` NULL) while leaving the integer bytes as `07 00 00 00` (nonzero) → returns `RowDeserializationError::InvalidNullColumn { column_id: 5 }`.
 4. Changing the bitmap bytes to `02 00 00 00 00 00 00 00` (bit 1 set, marking `label` NULL) while leaving the offset (`02 00`) and blob (`"hi"`) unchanged (nonempty) → returns `RowDeserializationError::InvalidNullColumn { column_id: 6 }`.
+
+##### TC-ROW-DES-006 — Reject stored strings longer than their column's maximum length
+
+**Requirements:** TYPE-001, ROW-BIN-003
+
+**Scenarios:**
+1. Using schema owner `9` with the single column `(10, "code", String(4), 0, false, true)`: decoding the 20-byte sequence `14 00 00 00 01 00 00 00 00 00 00 00 00 00 04 00 61 62 63 64` returns `code = "abcd"` (exactly at the maximum length).
+2. The same schema: decoding the 21-byte sequence `15 00 00 00 01 00 00 00 00 00 00 00 00 00 05 00 61 62 63 64 65` → returns `RowDeserializationError::StringMaxLengthExceeded { column_id: 10, max_len: 4, actual_len: 5 }`, with message `"string in column 10 is 5 bytes, exceeding the column's maximum length of 4 bytes"`.
+3. The same schema: decoding `15 00 00 00 01 00 00 00 00 00 00 00 00 00 05 00 C3 A9 C3 A9 61` (valid UTF-8 `"ééa"`, 3 characters, 5 bytes) → returns `StringMaxLengthExceeded { column_id: 10, max_len: 4, actual_len: 5 }`.
+4. A row `{ code = "abcdefgh" }` serialized with the same column declared as `String(10)` (owner `9`, column `10`), then decoded with the `String(4)` schema → returns `StringMaxLengthExceeded { column_id: 10, max_len: 4, actual_len: 8 }`.
+5. The same schema: decoding the 16-byte sequence `10 00 00 00 01 00 01 00 00 00 00 00 00 00 00 00` (bit 0 set, empty range) returns `code = NULL`.
 
 
 ### Schemas
@@ -221,6 +243,26 @@
 | Step | Action | Expected Result |
 |---|---|---|
 | 1 | Create `Schema::builder(17)` with `(ID, name, type, position, is_pk, nullable)` columns `(42, "key", Int, 0, true, false)` and `(7, "label", String, 1, false, false)`. Supply `.pk(vec![42, 7])` and call `build()`. | Returns a schema validation error; no schema is returned. The ordering list includes unmarked column ID `7`, while every marked column is included exactly once. |
+
+#### Data Types
+
+##### TC-TYPE-001 — Round-trip data types through their persistence codes
+
+**Requirements:** TYPE-002
+
+**Scenarios:**
+1. `DataType::Int.to_code()` returns `(1, None)`, and `DataType::from_code(1, None)` returns `DataType::Int`.
+2. For `String(1)`, `String(50)` and `String(3980)`: `to_code()` returns `(2, Some(1))`, `(2, Some(50))` and `(2, Some(3980))`, and `from_code` on each of those pairs returns the original type.
+
+##### TC-TYPE-002 — Reject invalid persistence codes
+
+**Requirements:** TYPE-001, TYPE-002
+
+**Scenarios:**
+1. Unknown codes `0`, `3` and `-1`, each with `None` and with `Some(10)` → `DataTypeCodeError::UnknownCode(code)`.
+2. String code without a length, `(2, None)` → `DataTypeCodeError::MissingMaxLength`.
+3. String code with an out-of-range length: `(2, Some(0))`, `(2, Some(-1))` and `(2, Some(3981))` → `DataTypeCodeError::InvalidMaxLength(length)`.
+4. Int code with a length, `(1, Some(50))` → `DataTypeCodeError::UnexpectedMaxLength(50)`. This variation is informed by the implementation; TYPE-002 doesn't cover it.
 
 #### Column Ordering
 

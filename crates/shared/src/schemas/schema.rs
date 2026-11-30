@@ -127,7 +127,7 @@ impl SchemaEntry {
     pub fn is_fixed_size(&self) -> bool {
         match self.data_type {
             DataType::Int => true,
-            DataType::String => false,
+            DataType::String { .. } => false,
         }
     }
 }
@@ -367,7 +367,14 @@ mod schema_builder_tests {
         let owner_id = 42;
         let schema = Schema::builder(owner_id)
             .column(ColumnId::new(0), "id", DataType::Int, 0, true, false)
-            .column(ColumnId::new(1), "name", DataType::String, 1, false, false)
+            .column(
+                ColumnId::new(1),
+                "name",
+                DataType::max_string(),
+                1,
+                false,
+                false,
+            )
             .pk([ColumnId::new(0)])
             .build()
             .unwrap();
@@ -388,7 +395,7 @@ mod schema_builder_tests {
         let name_entry = schema.columns().get(&name_entry_id).unwrap();
         assert_eq!(name_entry.id(), name_entry_id);
         assert_eq!(name_entry.name(), "name");
-        assert!(matches!(name_entry.data_type(), DataType::String));
+        assert!(matches!(name_entry.data_type(), DataType::String { .. }));
         assert_eq!(name_entry.position(), 1);
         assert!(!name_entry.is_pk());
         assert_eq!(name_entry.id().owner_id(), owner_id);
@@ -398,7 +405,14 @@ mod schema_builder_tests {
     fn test_schema_builder_preserves_supplied_primary_key_order() {
         let owner_id = 42;
         let schema = Schema::builder(owner_id)
-            .column(ColumnId::new(0), "name", DataType::String, 2, true, false)
+            .column(
+                ColumnId::new(0),
+                "name",
+                DataType::max_string(),
+                2,
+                true,
+                false,
+            )
             .column(ColumnId::new(1), "tenant_id", DataType::Int, 0, true, false)
             .column(ColumnId::new(2), "id", DataType::Int, 1, true, false)
             .pk([ColumnId::new(2), ColumnId::new(0), ColumnId::new(1)])
@@ -474,7 +488,14 @@ mod schema_builder_tests {
         ] {
             let result = Schema::builder(1)
                 .column(ColumnId::new(0), first, DataType::Int, 0, false, false)
-                .column(ColumnId::new(1), second, DataType::String, 1, false, false)
+                .column(
+                    ColumnId::new(1),
+                    second,
+                    DataType::max_string(),
+                    1,
+                    false,
+                    false,
+                )
                 .build();
             if duplicate {
                 assert_eq!(
@@ -503,7 +524,7 @@ mod schema_builder_tests {
             .column(
                 ColumnId::new(0),
                 "second",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 false,
                 false,
@@ -525,7 +546,7 @@ mod schema_builder_tests {
             .column(
                 ColumnId::new(1),
                 "second",
-                DataType::String,
+                DataType::max_string(),
                 0,
                 false,
                 false,
@@ -543,7 +564,7 @@ mod schema_builder_tests {
                 .column(
                     ColumnId::new(1),
                     "second",
-                    DataType::String,
+                    DataType::max_string(),
                     position,
                     false,
                     false,
@@ -580,7 +601,14 @@ mod schema_builder_tests {
     #[test]
     fn schema_without_primary_key_flags_needs_no_ordering_list() {
         let schema = Schema::builder(42)
-            .column(ColumnId::new(0), "name", DataType::String, 0, false, false)
+            .column(
+                ColumnId::new(0),
+                "name",
+                DataType::max_string(),
+                0,
+                false,
+                false,
+            )
             .build()
             .unwrap();
         assert!(schema.primary_keys().is_empty());
@@ -652,7 +680,14 @@ mod schema_builder_tests {
         for flagged in [false, true] {
             let error = Schema::builder(42)
                 .column(ColumnId::new(7), "id", DataType::Int, 0, flagged, false)
-                .column(ColumnId::new(99), "name", DataType::String, 1, false, false)
+                .column(
+                    ColumnId::new(99),
+                    "name",
+                    DataType::max_string(),
+                    1,
+                    false,
+                    false,
+                )
                 .pk(if flagged {
                     vec![ColumnId::new(7), ColumnId::new(99)]
                 } else {
@@ -672,7 +707,14 @@ mod schema_builder_tests {
     #[test]
     fn sparse_column_ids_are_independent_of_positions_and_primary_key_order() {
         let schema = Schema::builder(42)
-            .column(ColumnId::new(99), "Name", DataType::String, 1, true, false)
+            .column(
+                ColumnId::new(99),
+                "Name",
+                DataType::max_string(),
+                1,
+                true,
+                false,
+            )
             .column(
                 ColumnId::new(ObjectId::MAX),
                 "value",
@@ -705,7 +747,7 @@ mod schema_builder_tests {
             assert_eq!(entry.is_pk(), is_pk);
         }
         assert!(matches!(columns[0].data_type(), DataType::Int));
-        assert!(matches!(columns[1].data_type(), DataType::String));
+        assert!(matches!(columns[1].data_type(), DataType::String { .. }));
         assert!(matches!(columns[2].data_type(), DataType::Int));
     }
 
@@ -715,7 +757,14 @@ mod schema_builder_tests {
             .pk(vec![ColumnId::new(0), ColumnId::new(1)])
             .pk([ColumnId::new(1), ColumnId::new(0)])
             .column(ColumnId::new(0), "first", DataType::Int, 0, true, false)
-            .column(ColumnId::new(1), "second", DataType::String, 1, true, false)
+            .column(
+                ColumnId::new(1),
+                "second",
+                DataType::max_string(),
+                1,
+                true,
+                false,
+            )
             .build()
             .unwrap();
         assert_eq!(
@@ -777,7 +826,7 @@ mod test_cases {
                 if p % 2 == 0 {
                     DataType::Int
                 } else {
-                    DataType::String
+                    DataType::max_string()
                 },
                 p,
                 false,
@@ -802,7 +851,7 @@ mod test_cases {
                 &if p % 2 == 0 {
                     DataType::Int
                 } else {
-                    DataType::String
+                    DataType::max_string()
                 }
             );
             assert_eq!(entry.position(), p);
@@ -838,7 +887,14 @@ mod test_cases {
     fn tc_schema_bld_005_reject_exactly_duplicated_column_names() {
         let result = Schema::builder(17)
             .column(ColumnId::new(42), "value", DataType::Int, 0, false, false)
-            .column(ColumnId::new(7), "value", DataType::String, 1, false, false)
+            .column(
+                ColumnId::new(7),
+                "value",
+                DataType::max_string(),
+                1,
+                false,
+                false,
+            )
             .build();
         assert!(matches!(
             result,
@@ -862,7 +918,7 @@ mod test_cases {
             .column(
                 ColumnId::new(7),
                 "aCCOUNTid",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 false,
                 false,
@@ -883,7 +939,7 @@ mod test_cases {
             .column(
                 ColumnId::new(42),
                 "second",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 false,
                 false,
@@ -907,7 +963,7 @@ mod test_cases {
             .column(
                 ColumnId::new(7),
                 "second",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 false,
                 false,
@@ -927,7 +983,7 @@ mod test_cases {
             .column(
                 ColumnId::new(7),
                 "second",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 false,
                 false,
@@ -950,11 +1006,18 @@ mod test_cases {
     fn tc_schema_bld_014_preserve_independent_ids_and_explicit_composite_primary_key_order() {
         let schema = Schema::builder(17)
             .column(ColumnId::new(42), "Tenant", DataType::Int, 2, true, false)
-            .column(ColumnId::new(7), "Label", DataType::String, 0, false, true)
+            .column(
+                ColumnId::new(7),
+                "Label",
+                DataType::max_string(),
+                0,
+                false,
+                true,
+            )
             .column(
                 ColumnId::new(100),
                 "Record",
-                DataType::String,
+                DataType::max_string(),
                 1,
                 true,
                 false,
@@ -967,8 +1030,8 @@ mod test_cases {
         assert_eq!(schema.columns().len(), 3);
         for (column_id, name, data_type, position, is_pk, nullable) in [
             (42, "Tenant", DataType::Int, 2, true, false),
-            (7, "Label", DataType::String, 0, false, true),
-            (100, "Record", DataType::String, 1, true, false),
+            (7, "Label", DataType::max_string(), 0, false, true),
+            (100, "Record", DataType::max_string(), 1, true, false),
         ] {
             let entry = schema
                 .columns()
@@ -1001,7 +1064,7 @@ mod test_cases {
             .column(
                 ColumnId::new(42),
                 "label",
-                DataType::String,
+                DataType::max_string(),
                 0,
                 false,
                 false,
@@ -1018,7 +1081,14 @@ mod test_cases {
     fn tc_schema_bld_019_reject_an_unknown_primary_key_column_id() {
         let result = Schema::builder(17)
             .column(ColumnId::new(42), "key", DataType::Int, 0, true, false)
-            .column(ColumnId::new(7), "label", DataType::String, 1, false, false)
+            .column(
+                ColumnId::new(7),
+                "label",
+                DataType::max_string(),
+                1,
+                false,
+                false,
+            )
             .pk(vec![ColumnId::new(42), ColumnId::new(999)])
             .build();
         assert!(result.is_err());
@@ -1030,7 +1100,14 @@ mod test_cases {
     fn tc_schema_bld_020_reject_a_repeated_primary_key_column_id() {
         let result = Schema::builder(17)
             .column(ColumnId::new(42), "key", DataType::Int, 0, true, false)
-            .column(ColumnId::new(7), "label", DataType::String, 1, false, false)
+            .column(
+                ColumnId::new(7),
+                "label",
+                DataType::max_string(),
+                1,
+                false,
+                false,
+            )
             .pk(vec![ColumnId::new(42), ColumnId::new(42)])
             .build();
         assert!(result.is_err());
@@ -1042,7 +1119,14 @@ mod test_cases {
     fn tc_schema_bld_021_reject_an_ordering_list_that_omits_a_marked_primary_key_column() {
         let result = Schema::builder(17)
             .column(ColumnId::new(42), "tenant", DataType::Int, 0, true, false)
-            .column(ColumnId::new(7), "record", DataType::String, 1, true, false)
+            .column(
+                ColumnId::new(7),
+                "record",
+                DataType::max_string(),
+                1,
+                true,
+                false,
+            )
             .pk(vec![ColumnId::new(42)])
             .build();
         assert!(result.is_err());
@@ -1054,7 +1138,14 @@ mod test_cases {
     fn tc_schema_bld_022_reject_an_ordering_list_that_includes_an_unmarked_column() {
         let result = Schema::builder(17)
             .column(ColumnId::new(42), "key", DataType::Int, 0, true, false)
-            .column(ColumnId::new(7), "label", DataType::String, 1, false, false)
+            .column(
+                ColumnId::new(7),
+                "label",
+                DataType::max_string(),
+                1,
+                false,
+                false,
+            )
             .pk(vec![ColumnId::new(42), ColumnId::new(7)])
             .build();
         assert!(result.is_err());
@@ -1065,11 +1156,18 @@ mod test_cases {
     fn tc_schema_ord_001_sort_columns_by_position_independently_of_insertion_and_id_order() {
         let schema = Schema::builder(17)
             .column(ColumnId::new(42), "third", DataType::Int, 2, false, false)
-            .column(ColumnId::new(7), "first", DataType::String, 0, false, false)
+            .column(
+                ColumnId::new(7),
+                "first",
+                DataType::max_string(),
+                0,
+                false,
+                false,
+            )
             .column(
                 ColumnId::new(100),
                 "fourth",
-                DataType::String,
+                DataType::max_string(),
                 3,
                 false,
                 false,
