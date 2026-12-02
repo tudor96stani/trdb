@@ -3,6 +3,11 @@ created: 2026-04-21
 ---
 **This mostly contains random notes taken during development. Ignore Origin references for each note, mostly used for linking in my main Obsidian vault**
 
+## 261130-1200 file creation
+removed the logic that creates the file in file manager, in the `get_or_open` method - this way, when attempting to access file that does not exist on disk, we get an actual error, not a silent creation.
+also implemented the file creation method on the file manager -> this is sort of a one time operation that is called from a higher level, this time I won't be routing it through the buffer manager, since the buffer has virtually no use for any of it.
+the file will be created empty/uninitialized, it will be the job of the caller to initialize it with a first page/a header/etc -> the file manager is unaware of those things so it does not place anything in there.
+
 ## 261024-1259 sys tables & catalog
 Went through how to actually implement the sys tables: create them at first startup, load them at every startup after that, and keep their contents cached in memory as proper structs (`Table`, `Index`, `Constraint`, `Database`, plus the existing `Schema`), not as `Row`s.
 

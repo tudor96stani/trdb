@@ -1,6 +1,7 @@
 use crate::file::errors::FileManagerError;
 use crate::file::file_catalog::FileCatalog;
-use crate::page::metadata::page_id::PageId;
+use crate::page::metadata::page_id::{FileId, PageId};
+use shared::schemas::identifiers::DatabaseId;
 use std::sync::Arc;
 
 /// File manager public API
@@ -41,8 +42,18 @@ pub trait FileManager {
     ///   length must equal the storage page size.
     ///
     /// Returns `Result<(), FileModuleErrors>`
-    /// - `()`: No value is returned. Implementations control how they report
-    ///   internal failures; this trait does not expose an error type yet.
+    /// - `()`: No value returned for a successful execution
     /// - `Err` if anything goes wrong
     fn write_page(&self, page_id: PageId, page_data: &[u8]) -> Result<(), FileManagerError>;
+
+    /// Creates a new file identified with the provided ID, belonging to the provided database
+    ///
+    /// Expects file mapping to exist in `FileCatalog` already.
+    /// New file is uninitialized, it is the caller's responsibility to fill it in.
+    /// Returns an error if the file already exists on disk.
+    ///
+    /// Returns `Result<(), FileModuleErrors>`
+    /// - `()`: No value returned for a successful execution
+    /// - `Err` if anything goes wrong.
+    fn create_file(&self, db_id: DatabaseId, file_id: FileId) -> Result<(), FileManagerError>;
 }

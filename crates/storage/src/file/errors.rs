@@ -42,4 +42,13 @@ pub enum FileManagerError {
         /// The actual number of bytes read
         bytes_read: usize,
     },
+    #[error(
+        "Attempt to create file with ID {file_id}, part of database {db_id}, but file already exists"
+    )]
+    FileAlreadyExists {
+        /// The ID of the database owning the file for which the creation was requested
+        db_id: DatabaseId,
+        /// The ID of the file for which the creation was requested
+        file_id: FileId,
+    },
 }

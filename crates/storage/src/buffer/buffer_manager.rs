@@ -322,7 +322,7 @@ mod tests {
     use crate::file::api::FileManager;
     use crate::file::errors::FileManagerError;
     use crate::file::file_catalog::FileCatalog;
-    use crate::page::metadata::page_id::PageId;
+    use crate::page::metadata::page_id::{FileId, PageId};
     use crate::page::metadata::page_type::PageType;
     use shared::schemas::identifiers::DatabaseId;
     use std::sync::atomic::Ordering;
@@ -353,6 +353,10 @@ mod tests {
         }
 
         fn write_page(&self, _: PageId, _: &[u8]) -> Result<(), FileManagerError> {
+            Ok(())
+        }
+
+        fn create_file(&self, _: DatabaseId, _: FileId) -> Result<(), FileManagerError> {
             Ok(())
         }
     }
@@ -645,6 +649,10 @@ mod tests {
                     page_id,
                     bytes_written: 0,
                 })
+            }
+
+            fn create_file(&self, _: DatabaseId, _: FileId) -> Result<(), FileManagerError> {
+                Ok(())
             }
         }
         let page_id = PageId::new(DatabaseId::new(1), 1, 1);
