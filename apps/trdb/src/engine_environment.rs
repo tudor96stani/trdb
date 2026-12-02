@@ -1,4 +1,5 @@
 use crate::config::EngineConfig;
+use crate::id_provider::IdProvider;
 use shared::schemas::identifiers::DatabaseId;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ pub struct EngineEnvironment {
     pub storage: Arc<StorageManager<DiskFileManager>>,
     pub file_catalog: Arc<FileCatalog>,
     pub engine_config: EngineConfig,
+    pub id_provider: Arc<IdProvider>,
 }
 
 impl EngineEnvironment {
@@ -34,6 +36,7 @@ impl EngineEnvironment {
             storage,
             file_catalog,
             engine_config: config,
+            id_provider: Arc::new(IdProvider::new()),
         }
     }
 
@@ -47,6 +50,7 @@ impl EngineEnvironment {
             .join("test.tbl");
         let full_path = std::path::absolute(&path).unwrap();
         tracing::info!("Full path: {}", full_path.display());
-        self.file_catalog.add_file(DatabaseId::new(1), 1, path)
+        self.file_catalog
+            .add_file(self.id_provider.get_database_id("master").unwrap(), 1, path)
     }
 }

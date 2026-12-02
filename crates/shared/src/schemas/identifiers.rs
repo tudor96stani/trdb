@@ -4,7 +4,7 @@
 pub type ObjectId = u16;
 
 /// Identifier for a database. Unique within the entire server instance.
-#[derive(Debug, Eq, PartialEq, Hash, Copy, Clone)]
+#[derive(Debug, Eq, PartialEq, Hash, Copy, Clone, Ord, PartialOrd)]
 pub struct DatabaseId(ObjectId);
 
 impl DatabaseId {
@@ -16,6 +16,12 @@ impl DatabaseId {
     /// Returns the wrapped raw [`ObjectId`].
     pub fn value(&self) -> ObjectId {
         self.0
+    }
+
+    /// Returns the next available database ID by incrementing the current one
+    pub fn next(&self) -> DatabaseId {
+        let next_value = self.0 + 1;
+        DatabaseId(next_value)
     }
 }
 

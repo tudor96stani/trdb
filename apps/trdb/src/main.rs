@@ -32,6 +32,7 @@ use tracing_subscriber::{
 
 mod config;
 mod engine_environment;
+mod id_provider;
 
 // Temporarily placed a lot of logic in here for creating the TCP server, handling client requests, delegating them to the engine for processing, etc.
 // All of this will be stripped into separate crates/modules, but for now it will do.

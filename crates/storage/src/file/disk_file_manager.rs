@@ -90,7 +90,7 @@ impl FileManager for DiskFileManager {
 
         // Double check in case someone got there first
         if files.get(&(db_id, file_id)).is_some() {
-            return Ok(());
+            return Err(FileManagerError::FileAlreadyExists { db_id, file_id });
         }
 
         // Find the path to the file
